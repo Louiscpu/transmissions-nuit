@@ -158,3 +158,55 @@ export function dates(id) {
   return { long: `Nuit du ${f(d, { weekday: 'long', day: 'numeric', month: 'long' })} au ${f(e, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}`,
     court: `Nuit du ${f(d, { day: 'numeric', month: 'short' })} au ${f(e, { day: 'numeric', month: 'short' })}`, du: f(d, num), au: f(e, num) };
 }
+
+// ---- Tri entièrement automatique d'une dictée ----
+const INTRO_BILAN = /^\s*(?:(?:alors|donc|voila|je fais|c'est) )*(?:le |mon |un )?(?:petit )?(?:bilan|tour)(?: (?:de|du|des|la|les|d'))*\s*(?:lits?|debut|fin|nuit)(?: (?:de|du|la|nuit))*[\s,.:;-]*/;
+const COMPTE = /\b(?:\d+|une?|deux|trois|quatre|cinq|six|sept|huit|neuf|dix|zero|aucune?)\s+(?:patiente?s?|enfants?|lits?|bebes?|femmes?|places?|externes?|consultations?)\b/g;
+export function estBilan(t) {
+  const n = norm(t);
+  if (INTRO_BILAN.test(n)) return true;
+  return Object.keys(rangerBilan(t)).filter(k => k !== 'Autre').length >= 2 && (n.match(COMPTE) || []).length >= 2;
+}
+
+// Une heure « à venir » (« à 8h il faudra rappeler ») fait partie du récit : ce n'est pas l'heure de l'événement.
+const passee = (h, maintenant) => rang(h) <= rang(maintenant) + 5;
+function morceaux(texte, maintenant) {
+  const out = [];
+  for (const ph of texte.normalize('NFC').match(/[^.!?\n]+[.!?\n]*/g) || []) {
+    const h = trouverHeure(ph);
+    if (!out.length || (h && h.reste.trim().length > 12 && passee(h.heure, maintenant))) out.push(ph); else out[out.length - 1] += ph;
+  }
+  return out;
+}
+
+const SOLUTION = /\b(?:rempla[cç]\w*|regle\w*|resolu\w*|trouve\w*|prend sa place|vient a sa place)\b/;
+const VIDES = new Set('madame monsieur infirmiere infirmier aide soignante soignant appel appelle sera absente absent demain matin pour dans cette elle arret travail maladie medecine chirurgie urgences pediatrie'.split(' '));
+function solutionPour(texte, ouverts) {
+  const n = norm(texte); if (!SOLUTION.test(n) || estAbsence(texte)) return null;
+  const mots = new Set(n.match(/[a-z]{4,}/g));
+  // Noms propres de l'absence (majuscule en cours de phrase ou premier mot) retrouvés dans la solution.
+  const cites = ouverts.filter(e => (e.faits.match(/\p{Lu}[\p{L}-]{2,}/gu) || []).some(m => { const x = norm(m); return !VIDES.has(x) && x.length >= 4 && mots.has(x); }));
+  if (cites.length === 1) return cites[0];
+  return !cites.length && ouverts.length === 1 && /\bremplac/.test(n) ? ouverts[0] : null;
+}
+
+// Renvoie ce qu'il faut faire de la dictée, sans rien demander.
+export function trier(texte, maintenant, entrees) {
+  const n = norm(texte), adg = /^\s*(?:l')?adg\b(?: de (?:garde|nuit))?(?: ce soir)?(?: c'est| est)?[\s,:]*/.exec(n);
+  if (adg && texte.length < 70 && texte.length - adg[0].length > 1) return { type: 'adg', adg: texte.normalize('NFC').slice(adg[0].length).replace(/[.\s]+$/, '') };
+  if (estBilan(texte)) {
+    const m = INTRO_BILAN.exec(n), intro = m ? m[0] : '';
+    const quel = /\bfin\b/.test(intro) ? 'fin' : /\bdebut\b/.test(intro) ? 'debut' : rang(maintenant) < 780 ? 'debut' : 'fin'; // bascule à 1 h
+    const r = rangerBilan(texte.normalize('NFC').slice(intro.length));
+    if (Object.keys(r).length) return { type: 'bilan', quel, r };
+  }
+  const cible = solutionPour(texte, entrees.filter(e => e.aGerer && !e.fait));
+  if (cible) return { type: 'solution', id: cible.id, texte: nettoyer(texte) };
+  const evts = morceaux(texte, maintenant).map(t => {
+    const h = trouverHeure(t), bonne = h && h.reste.trim() && passee(h.heure, maintenant), corps = bonne ? h.reste : t;
+    return { heure: bonne ? h.heure : maintenant, service: trouverService(corps), ...decouper(corps), aGerer: estAbsence(corps), fait: false };
+  }).filter(e => e.faits || e.actions || e.resultats);
+  return { type: 'evts', evts };
+}
+// Fin automatique : 9 h le lendemain matin.
+export const heureFin = id => { const [a, m, j] = id.split('-').map(Number); return new Date(a, m - 1, j + 1, 9).getTime(); };
