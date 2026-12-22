@@ -25,6 +25,9 @@ const SERVICES = [
   ['Salle de naissance', /\bsalles? (?:de|d') ?(?:naissances?|accouchements?)\b/],
   ['Néonatologie', /\bneonat(?:ologie)?\b/],
   ['Pédiatrie', /\bpediatrie\b/],
+  ['Dialyse', /\bdialyse\b/],
+  ['Oncologie', /\boncologie\b/],
+  ['Soins palliatifs', /\bsoins palliatifs\b/],
   ['Gériatrie', /\bgeriatrie\b/],
   ['Psychiatrie', /\bpsychiatrie\b/],
   ['EHPAD', /\behpad\b/],
@@ -72,8 +75,10 @@ export const estAbsence = t => ABSENCE.test(norm(t));
 
 // « action » / « résultat » ne sont des repères que s'ils ne sont pas dans une phrase (« les résultats du scanner »).
 const PAS_REPERE = /(?:\b(?:les?|la|des?|du|un|une|ses|son|aux?|sans|avec|en|cette|ces|leurs?|bons?|mauvais|pas|aucune?)|\b[ldn]')\s*$/;
+// « dans la case action », « colonne résultats » : la case est dite à l'oral.
+const cases = t => t.replace(/[\s,.]*(?:(?:et|puis) )?(?:(?:dans|en|pour) )?(?:(?:la|les) )?(?:case|colonne|rubrique|catégorie)s? (faits?|actions?|résultats?)[\s,:]*/gi, (m, c, i) => (i ? '. ' : '') + c + ' : ');
 export function decouper(texte) {
-  const t = texte.normalize('NFC'), n = norm(t);
+  const t = cases(texte.normalize('NFC')), n = norm(t);
   const reperes = [{ col: 'faits', i: 0, fin: 0 }];
   for (const m of n.matchAll(/\b(faits?|actions?|resultats?)\b\s*[:,.]?\s*/g)) {
     const avant = n.slice(0, m.index);
@@ -124,7 +129,21 @@ const L = [
 ];
 export const RUBRIQUES = [...new Set(L.map(x => x[0])), 'Autre'];
 
+// « 17 patients aux urgences adultes et 2 enfants en pédiatrie » : le chiffre d'abord, le service ensuite.
+function bilanInverse(t) {
+  const out = {}; let bons = 0;
+  for (const bout of t.split(/[.;\n]+|,\s*|\s+et\s+(?=(?:\d+|une?|deux|trois|quatre|cinq|six|sept|huit|neuf|dix)\s)/)) {
+    if (!bout.trim()) continue; const n = norm(bout), vus = [];
+    for (const [nom, re] of L) { const m = re.exec(n); if (m && !vus.some(v => m.index < v.f && m.index + m[0].length > v.i)) vus.push({ nom, i: m.index, f: m.index + m[0].length }); }
+    if (vus.length !== 1 || !/^\s*(?:(?:et|j'ai|on a|il y a|nous avons) )*(?:\d+|une?|deux|trois|quatre|cinq|six|sept|huit|neuf|dix)\s/.test(n)) return null;
+    const v = vus[0], avant = bout.slice(0, v.i).replace(/^\s*(?:(?:et|j['’]ai|on a|il y a|nous avons)\s+)*/i, '').replace(/\s*(?:aux?|en|à la|à|dans les?|de la|du|des|de|d['’])\s*$/i, '');
+    const c = nettoyer(avant + bout.slice(v.f)); if (c) { out[v.nom] = out[v.nom] ? out[v.nom] + ' ' + c : c; bons++; }
+  }
+  return bons >= 2 ? out : null;
+}
+
 export function rangerBilan(texte) {
+  const inverse = bilanInverse(texte.normalize('NFC')); if (inverse) return inverse;
   const t = texte.normalize('NFC'), n = norm(t), trouves = [];
   for (const [nom, re] of L) {
     for (const m of n.matchAll(new RegExp(re.source, 'g'))) {
@@ -190,6 +209,16 @@ function solutionPour(texte, ouverts) {
   return !cites.length && ouverts.length === 1 && /\bremplac/.test(n) ? ouverts[0] : null;
 }
 
+// « Service chirurgie, … » en tête : la case Service est remplie et le mot n'est pas répété dans les faits.
+function serviceDit(t) {
+  const n = norm(t), m = /^\s*(?:(?:je suis|on est) )?(?:(?:au|dans le|dans la case|case) )?service\s*:?\s*(?:de la |de |des |du |d')?/.exec(n);
+  if (m) for (const [nom, re] of SERVICES) { const x = re.exec(n.slice(m[0].length)); if (x && x.index === 0) { const reste = t.slice(m[0].length + x[0].length).replace(/^[\s,.:;-]+/, ''); if (reste.trim()) return { service: nom, reste }; } }
+  // « En chirurgie, une patiente… » : le lieu va dans la case Service.
+  const l = /^\s*(?:en|aux?|a la|a l')\s*/.exec(n);
+  if (l) for (const [nom, re] of SERVICES) { const x = re.exec(n.slice(l[0].length)); if (x && x.index === 0) { const f = l[0].length + x[0].length; if (/^(?:\s*,|\s+(?=(?:il|elle|on|une?|le|la|les|des|nous|j'ai)\b))/.test(n.slice(f))) return { service: nom, reste: t.slice(f).replace(/^[\s,]+/, '') }; break; } }
+  return { service: trouverService(t), reste: t };
+}
+
 // Renvoie ce qu'il faut faire de la dictée, sans rien demander.
 export function trier(texte, maintenant, entrees) {
   const n = norm(texte), adg = /^\s*(?:l')?adg\b(?: de (?:garde|nuit))?(?: ce soir)?(?: c'est| est)?[\s,:]*/.exec(n);
@@ -204,7 +233,8 @@ export function trier(texte, maintenant, entrees) {
   if (cible) return { type: 'solution', id: cible.id, texte: nettoyer(texte) };
   const evts = morceaux(texte, maintenant).map(t => {
     const h = trouverHeure(t), bonne = h && h.reste.trim() && passee(h.heure, maintenant), corps = bonne ? h.reste : t;
-    return { heure: bonne ? h.heure : maintenant, service: trouverService(corps), ...decouper(corps), aGerer: estAbsence(corps), fait: false };
+    const sv = serviceDit(corps);
+    return { heure: bonne ? h.heure : maintenant, service: sv.service, ...decouper(sv.reste), aGerer: estAbsence(corps), fait: false };
   }).filter(e => e.faits || e.actions || e.resultats);
   return { type: 'evts', evts };
 }
