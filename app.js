@@ -1,11 +1,10 @@
 import * as C from './coffre.js';
 import * as T from './tri.js';
 import * as D from './dictee.js';
-import { lienValide, envoyerPdf } from './envoi.js';
 import { phrases, styler, extraireRappels } from './phrases.js';
 
 const app = document.getElementById('app'), avisEl = document.getElementById('avis');
-let reglages, nuit, rappels = [], brouillon = null, pdf = null, avant = null, partage = false, fermeture = null;
+let reglages, nuit, rappels = [], brouillon = null, pdf = null, avant = null, partage = false, fermeture = null, jour = null; // jour : nuit choisie dans le calendrier, sinon celle en cours
 
 // Construit des éléments sans jamais interpréter le texte dicté comme du code.
 function h(tag, props = {}, ...enfants) {
@@ -20,7 +19,7 @@ function h(tag, props = {}, ...enfants) {
 const svg = (d, cl = '') => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); s.setAttribute('class', cl); const p = document.createElementNS(s.namespaceURI, 'path'); p.setAttribute('d', d); s.append(p); return s; };
 const I = { micro: 'M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3', reg: 'M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4' };
 let tAvis; function avis(m, long) { avisEl.textContent = m; avisEl.className = 'vu'; clearTimeout(tAvis); tAvis = setTimeout(() => avisEl.className = '', long ? 7000 : 2600); }
-const montrer = (...e) => { D.annuler(); document.body.classList.remove('parle'); app.replaceChildren(...e.filter(Boolean)); window.scrollTo(0, 0); };
+const montrer = (...e) => { D.annuler(); document.body.classList.remove('parle', 'ecoute'); app.replaceChildren(...e.filter(Boolean)); window.scrollTo(0, 0); };
 const maintenant = () => { const d = new Date(); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 const hh = t => t.replace(':', ' h ');
 const auto = z => { z.style.height = 'auto'; z.style.height = z.scrollHeight + 2 + 'px'; };
@@ -50,20 +49,16 @@ const formulaire = (titre, texte, champs, bouton, action, ...plus) => {
 const verifCode = (a, b) => { if (a.length < 6) throw new Error('Le code doit faire au moins 6 caractères.'); if (a !== b) throw new Error('Les deux codes sont différents.'); };
 const verifPdf = p => { if (p.length < 8) throw new Error('Le mot de passe du PDF doit faire au moins 8 caractères.'); if (!ascii(p)) throw new Error('Mot de passe du PDF : sans accent ni espace, pour s’ouvrir sur tous les ordinateurs.'); };
 
-const verifMail = m => { if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(m)) throw new Error('Vérifie l’adresse mail.'); };
-const verifLien = l => { if (l && !lienValide(l)) throw new Error('Le lien d’envoi n’est pas complet. Colle-le en entier.'); };
-const champLien = v => champ('Lien d’envoi', { value: v || '', type: 'url' }, 'Pour que le mail parte tout seul. Sans lui, l’iPhone demande de choisir Mail.');
-const caseDirecte = v => { const i = h('input', { type: 'checkbox', checked: v }); return { i, e: h('label.coche', {}, i, h('span', {}, 'Écoute directe, à l’essai', h('small', {}, 'Moins fiable : Apple ne la garantit pas ici, et la voix peut passer par ses serveurs.'))) }; };
 
 function installation() {
-  const nom = champ('Son nom', { autocapitalize: 'words' }), mail = champ('Son mail de travail', { type: 'email', inputMode: 'email' });
+  const nom = champ('Son nom', { autocapitalize: 'words' });
   const c1 = secret('Code d’ouverture', '6 chiffres ou plus. S’il est oublié, tout est perdu.', { inputMode: 'numeric' }), c2 = secret('Répète le code', '', { inputMode: 'numeric' });
-  const p = champ('Mot de passe des PDF', { type: 'text' }, '8 caractères ou plus. Il sera demandé pour ouvrir le PDF sur l’ordinateur.'), l = champLien();
-  montrer(formulaire('Transmissions de nuit', 'À remplir une seule fois.', [nom, mail, c1, c2, p, l], 'C’est prêt', async () => {
+  const p = champ('Mot de passe des PDF', { type: 'text' }, '8 caractères ou plus. Il sera demandé pour ouvrir le PDF sur l’ordinateur.');
+  montrer(formulaire('Transmissions de nuit', 'À remplir une seule fois.', [nom, c1, c2, p], 'C’est prêt', async () => {
     if (!nom.i.value.trim()) throw new Error('Indique son nom.');
-    verifMail(mail.i.value.trim()); verifCode(c1.i.value, c2.i.value); if (!/^\d+$/.test(c1.i.value)) throw new Error('Le code ne doit contenir que des chiffres.'); verifPdf(p.i.value); verifLien(l.i.value.trim());
+    verifCode(c1.i.value, c2.i.value); if (!/^\d+$/.test(c1.i.value)) throw new Error('Le code ne doit contenir que des chiffres.'); verifPdf(p.i.value);
     await C.creer(c1.i.value); clavierChiffres(c1.i.value.length); navigator.storage?.persist?.().catch(() => {});
-    reglages = { cadre: nom.i.value.trim(), mail: mail.i.value.trim(), mdp: p.i.value, lien: l.i.value.trim(), dictee: 'clavier', v: 6 };
+    reglages = { cadre: nom.i.value.trim(), mdp: p.i.value, v: 7 };
     if (await garder('reglages', reglages)) await C.facePossible() ? proposerFace(c1.i.value) : await entrer();
   }));
 }
@@ -89,18 +84,18 @@ async function codeOuverture() {
 }
 async function entrer() {
   reglages = await C.lire('reglages');
-  if (reglages.v !== 6) { reglages.v = 6; reglages.dictee = 'clavier'; await garder('reglages', reglages); } // l'écoute directe se figeait
+  if (reglages.v !== 7) { reglages.v = 7; for (const k of ['mail', 'lien', 'dictee', 'sauve', 'depuis']) delete reglages[k]; await garder('reglages', reglages); }
   rappels = await C.lire('rappels') || []; brouillon = await C.lire('brouillon');
   if (brouillon && !brouillon.texte?.trim()) brouillon = null;
   await ouvrirNuit(brouillon?.nuit || T.idNuit());
   if (brouillon) await ranger(brouillon); // dictée coupée : elle est rangée, rien n'est perdu
   if (nuit.id !== T.idNuit()) await ouvrirNuit(T.idNuit());
-  ecran();
+  jour = null; ecran();
 }
 function verrouiller() {
   if (!C.estOuvert()) return; app.classList.add('cache');
   return fermeture ??= (async () => {
-    D.annuler(); clearTimeout(tB); if (tN) { clearTimeout(tN); tN = 0; await sauverNuit(); } if (brouillon) await sauverBrouillon(true);
+    D.annuler(true); jour = null; clearTimeout(tB); if (tN) { clearTimeout(tN); tN = 0; await sauverNuit(); } if (brouillon) await sauverBrouillon(true);
     tour++; await C.verrouiller(); nuit = reglages = brouillon = pdf = avant = null; rappels = []; codeOuverture(); if (!document.hidden) app.classList.remove('cache');
   })().finally(() => { fermeture = null; });
 }
@@ -116,18 +111,12 @@ async function preparer() {
 }
 // Toujours une deuxième question avant l'envoi.
 function confirmer() {
-  if (!pdf) return; if (!reglages.mail) return avis('Ajoute d’abord son mail de travail dans les réglages.', 1);
-  const fond = h('div.voile', {}), oui = h('button.plein', { disabled: true }, 'Oui, envoyer'), fermer = () => fond.remove(), err = h('p.erreur', { role: 'alert' }), non = h('button.creux', { onclick: fermer }, 'Non');
-  fond.append(h('div.question', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Confirmer l’envoi' }, h('h2', {}, nuit.envoye ? 'Envoyer encore une fois ?' : 'Envoyer les transmissions ?'), h('p', {}, `À ${reglages.mail}`), nuit.envoye && h('p.aide', {}, `Déjà envoyées le ${new Date(nuit.envoye).toLocaleDateString('fr-FR')} à ${hh(heureDe(nuit.envoye))}.`), err, h('div.duo', {}, non, oui)));
+  if (!pdf) return;
+  const fond = h('div.voile', {}), oui = h('button.plein', { disabled: true }, 'Oui, envoyer'), fermer = () => fond.remove();
+  fond.append(h('div.question', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Confirmer l’envoi' }, h('h2', {}, nuit.envoye ? 'Envoyer encore une fois ?' : 'Envoyer les transmissions ?'), h('p', {}, T.dates(nuit.id).long),
+    nuit.envoye && h('p.aide', {}, `Déjà envoyées le ${new Date(nuit.envoye).toLocaleDateString('fr-FR')} à ${hh(heureDe(nuit.envoye))}.`), h('div.duo', {}, h('button.creux', { onclick: fermer }, 'Non'), oui)));
   app.append(fond); setTimeout(() => { oui.disabled = false; }, 700); // un double appui ne peut pas confirmer
-  const n = nuit, f = pdf, id = crypto.randomUUID();
-  const fini = async () => { n.envoye = Date.now(); if (C.estOuvert()) await garder('nuit:' + n.id, n); };
-  oui.onclick = async () => {
-    if (!lienValide(reglages.lien)) { navigator.clipboard?.writeText(reglages.mail).catch(() => {}); fermer(); if (await partager(f)) await fini(); return; }
-    oui.disabled = non.disabled = true; oui.textContent = 'Envoi…'; err.textContent = '';
-    try { await envoyerPdf({ lien: reglages.lien, a: reglages.mail, fichier: f, id }); await fini(); fermer(); avis(`Envoyé à ${reglages.mail}.`, 1); }
-    catch (e) { err.textContent = e.message; oui.disabled = non.disabled = false; oui.textContent = 'Réessayer'; }
-  };
+  const n = nuit, f = pdf; oui.onclick = async () => { fermer(); if (await partager(f)) { n.envoye = Date.now(); if (C.estOuvert()) await garder('nuit:' + n.id, n); } };
 }
 async function partager(f) {
   if (navigator.canShare?.({ files: [f] })) { partage = true; try { await navigator.share({ files: [f] }); return true; } catch (e) { if (e.name === 'AbortError') return false; } finally { partage = false; } }
@@ -139,22 +128,36 @@ let tN = 0; const sauverBientot = () => { pdf = null; majEnvoi(); clearTimeout(t
 let zone, micro, etat, parle = false, attente = false;
 const QUESTION = { debut: 'Raconte le bilan du début de nuit', fin: 'Raconte le bilan de fin de nuit' };
 const invite = () => nuit.attend ? QUESTION[nuit.attend] : 'Appuie et parle';
+// Mini calendrier : les 14 derniers jours, la nuit choisie est en couleur.
+const idDe = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const ouvrirCourante = () => ouvrirNuit(jour || T.idNuit());
+function calendrier() {
+  const j = new Date(); j.setHours(12, 0, 0, 0); const jours = Array.from({ length: 14 }, (_, i) => { const d = new Date(j); d.setDate(j.getDate() - 13 + i); return d; }), points = {};
+  const e = h('nav.jours', { 'aria-label': 'Choisir la nuit' }, jours.map(d => { const id = idDe(d), ici = id === nuit.id; return h('button', { className: 'jour' + (ici ? ' ici' : ''), 'aria-label': d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }), 'aria-pressed': String(ici), onclick: async () => { if (parle) return avis('Appuie d’abord sur le micro pour finir.'); jour = id === T.idNuit() ? null : id; await ouvrirCourante(); ecran(); } },
+    h('span', {}, d.toLocaleDateString('fr-FR', { weekday: 'short' }).slice(0, 3)), h('strong', {}, String(d.getDate())), points[id] = h('i', {})); }));
+  C.noms('nuit:').then(async l => { for (const k of l) { const p = points[k.slice(5)]; if (p) { const n = await C.lire(k); if (n && commencee(n)) p.className = 'oui'; } } }).catch(() => {});
+  return e;
+}
 function ecran() {
   parle = attente = false;
-  zone = h('textarea.parole', { 'aria-label': 'Ce que tu dis', rows: 1, hidden: true, oninput: () => { if (brouillon) { brouillon.texte = zone.value; auto(zone); sauverBrouillon(); } } });
+  zone = h('textarea.parole', { 'aria-label': 'Ce que tu dis', rows: 1, hidden: true, onfocus: auClavier, oninput: () => { if (brouillon) { brouillon.texte = zone.value; auto(zone); sauverBrouillon(); } } });
   micro = h('button.gros', { 'aria-label': 'Parler', onclick: appui }, svg(I.micro)); etat = h('p.etat', { role: 'status' }, invite());
   const borne = (k, nom) => { const c = k === 'debut' ? 'hDebut' : 'hFin', v = nuit[c]; return h('button', { className: 'borne' + (v ? ' mis' : ''), onclick: () => marquer(k) }, h('strong', {}, nom), v && h('span', {}, v)); };
-  montrer(h('div.reglages', {}, h('button.rond', { 'aria-label': 'Réglages et anciennes nuits', onclick: pageReglages }, svg(I.reg))),
+  const cal = calendrier();
+  montrer(h('div.reglages', {}, h('p', { className: jour ? 'autre' : '' }, T.dates(nuit.id).court), h('button.rond', { 'aria-label': 'Réglages et anciennes nuits', onclick: pageReglages }, svg(I.reg))), cal,
     h('main.page', {}, h('div.duo', {}, borne('debut', 'Début de nuit'), borne('fin', 'Fin de nuit')), h('div.centre', {}, micro, etat, nuit.attend && h('button.lien', { onclick: passer }, 'Passer')), zone, h('div', { id: 'rappels' }), h('div', { id: 'oubli' }),
       h('button.creux.grand.actions', { onclick: () => { if (parle) return avis('Appuie d’abord sur le micro pour finir.'); apercu(); } }, 'Aperçu')));
-  dessinerRappels(); nuitOubliee();
+  cal.scrollLeft = (cal.querySelector('.ici') || cal.lastChild).offsetLeft - cal.offsetLeft - cal.clientWidth / 2;
+  dessinerRappels(); if (!jour) nuitOubliee();
 }
 // Début et Fin notent la date et l'heure, puis proposent le bilan.
 async function marquer(k) {
   if (parle) return avis('Appuie d’abord sur le micro pour finir.');
   const c = k === 'debut' ? 'hDebut' : 'hFin', nom = k === 'debut' ? 'Le début' : 'La fin';
   if (nuit[c] && !confirm(`${nom} est déjà noté : ${nuit[c]}. Mettre l’heure de maintenant ?`)) return;
-  nuit[c] = `${new Date().toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' })} à ${maintenant()}`;
+  // Une autre nuit que celle en cours : on garde sa date, avec l'heure de maintenant.
+  const quand = new Date(); if (jour) { const [a, m, d] = jour.split('-').map(Number), t = quand.getHours(); if (idDe(quand) !== jour) quand.setFullYear(a, m - 1, d + (t < 12 ? 1 : 0)); }
+  nuit[c] = `${quand.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' })} à ${maintenant()}`;
   if (k === 'debut') nuit.debutTs = Date.now();
   nuit.attend = plein(nuit[k]) ? null : k; const fin = k === 'fin' && !nuit.attend;
   if (await sauverNuit()) fin ? apercu() : ecran();
@@ -165,21 +168,28 @@ async function nuitOubliee() {
   const id = (await C.noms('nuit:')).map(k => k.slice(5)).filter(k => k < n.id).sort().at(-1), v = id && await C.lire('nuit:' + id), o = document.getElementById('oubli');
   if (v && commencee(v) && !v.envoye && nuit === n && o) o.replaceChildren(h('button.lien.bas', { onclick: async () => { await ouvrirNuit(id); apercu(); } }, `${T.dates(id).court} : pas encore envoyée`));
 }
-const direct = () => D.possible && reglages.dictee === 'directe';
-const CLAVIER = 'Touche le micro du clavier et parle';
+let ratees = 0; const direct = () => D.possible && ratees < 3; // trois échecs de suite : clavier d'office jusqu'à la prochaine ouverture
 function appui() {
   if (attente) return; if (parle) return finir();
   parle = true; brouillon = { nuit: nuit.id, texte: '', heure: maintenant(), attend: nuit.attend };
-  zone.value = ''; zone.hidden = false; zone.readOnly = false; zone.placeholder = nuit.attend ? QUESTION[nuit.attend] : 'Ta voix s’écrit ici';
-  document.body.classList.add('parle'); micro.setAttribute('aria-label', 'J’ai fini'); micro.replaceChildren('J’ai fini'); window.scrollTo(0, 0);
-  if (!direct()) { zone.focus({ preventScroll: true }); etat.textContent = CLAVIER; return; } // le clavier s'ouvre dans le même geste
-  zone.readOnly = true; etat.textContent = 'J’écoute…'; const z = zone, main = t => { if (!z.isConnected || !parle || attente) return; z.readOnly = false; etat.textContent = t; };
-  D.demarrer(z, { change: () => { if (brouillon) { brouillon.texte = z.value; sauverBrouillon(); } }, pause: () => main('En pause. Touche le texte pour continuer au clavier, ou « J’ai fini ».'), echec: () => main('L’écoute directe ne répond pas. Touche le texte, puis le micro du clavier.') });
+  zone.value = ''; zone.hidden = false; zone.placeholder = nuit.attend ? QUESTION[nuit.attend] : 'Ta voix s’écrit ici'; micro.setAttribute('aria-label', 'J’ai fini');
+  if (!direct()) { zone.focus({ preventScroll: true }); auClavier(); etat.textContent = 'Touche le micro du clavier et parle'; return; }
+  const z = zone, si = f => (...a) => { if (z.isConnected && parle && !attente) f(...a); };
+  zone.placeholder = ''; document.body.classList.add('ecoute');
+  D.demarrer(z, {
+    attends: si(() => { micro.classList.remove('ecoute'); etat.textContent = z.value ? 'Un instant…' : 'Je t’écoute…'; }),
+    ecoute: si(() => { micro.classList.add('ecoute'); etat.textContent = 'Parle. Appuie quand tu as fini.'; }),
+    change: () => { ratees = 0; if (brouillon) { brouillon.texte = z.value; auto(z); z.scrollTop = z.scrollHeight; sauverBrouillon(); } },
+    silence: si(() => { if (!z.value.trim()) ratees++; finir(); }),
+    encore: si(() => { ecran(); etat.textContent = 'Appuie encore une fois sur le micro'; }),
+    echec: si(raison => { ratees++; micro.classList.remove('ecoute'); z.placeholder = 'Touche ici, puis le micro du clavier'; etat.textContent = `Le micro direct ne répond pas (${raison}). Touche le texte ci-dessous.`; }) });
 }
+// Toucher le texte passe au clavier : la dictée directe n'écrit plus par-dessus.
+function auClavier() { if (!parle || attente) return; D.annuler(!zone.value); micro.classList.remove('ecoute'); document.body.classList.remove('ecoute'); document.body.classList.add('parle'); micro.replaceChildren('J’ai fini'); etat.textContent = 'Écris, ou touche le micro du clavier'; }
 // Fermer le clavier fait écrire les derniers mots dictés : on attend que le texte ne bouge plus.
 async function finir() {
-  attente = true; etat.textContent = 'Je range…'; const z = zone; await D.arreter(); z.blur();
-  for (let v, stable = 0, i = 0; stable < 6 && i < 24; i++) { v = z.value; await new Promise(r => setTimeout(r, 150)); stable = z.value === v ? stable + 1 : 0; }
+  attente = true; etat.textContent = 'Je range…'; micro.classList.remove('ecoute'); const z = zone, clavier = document.activeElement === z; await D.terminer(); z.blur();
+  if (clavier) for (let v, stable = 0, i = 0; stable < 6 && i < 24; i++) { v = z.value; await new Promise(r => setTimeout(r, 150)); stable = z.value === v ? stable + 1 : 0; }
   if (!z.isConnected || !brouillon) return; await traiter();
 }
 async function traiter() {
@@ -232,7 +242,7 @@ function apercu() {
   const ligne = e => h('div.fait', {}, h('p', {}, txt(e, 'heure', 'h', heureOk), ' ', txt(e, 'service', 'sv', null, 'Service')), h('p', {}, txt(e, 'faits', '', null, 'Faits')), h('p', {}, h('b', {}, 'Actions : '), txt(e, 'actions')), h('p', {}, h('b', {}, 'Résultats : '), txt(e, 'resultats', '', null, e.aGerer && !e.fait ? 'En attente' : 'Écrire ici')));
   const part = (t, s) => { const es = triees().filter(e => T.section(e.heure) === s); return [h('h2', {}, t), es.length ? es.map(ligne) : h('p.rien', {}, 'Rien')]; };
   const plus = h('button.ajout', { onclick: () => { const e = { id: crypto.randomUUID(), heure: maintenant(), service: '', faits: '', actions: '', resultats: '', aGerer: false, fait: false }; nuit.entrees.push(e); const l = ligne(e); plus.before(l); l.querySelectorAll('span')[2].focus(); } }, 'Ajouter une ligne');
-  const retour = async () => { clearTimeout(tN); tN = 0; nuit.entrees = nuit.entrees.filter(e => e.faits || e.actions || e.resultats); await sauverNuit(); if (nuit.id !== T.idNuit()) await ouvrirNuit(T.idNuit()); ecran(); };
+  const retour = async () => { clearTimeout(tN); tN = 0; nuit.entrees = nuit.entrees.filter(e => e.faits || e.actions || e.resultats); await sauverNuit(); await ouvrirCourante(); ecran(); };
   // Toucher à côté d'un texte place le curseur dans le plus proche.
   const viser = ev => { if (ev.target.closest('[contenteditable],button')) return; let m, d = 1e9; for (const e of f.querySelectorAll('[contenteditable]')) { const b = e.getBoundingClientRect(), x = Math.max(b.left - ev.clientX, 0, ev.clientX - b.right), y = Math.max(b.top - ev.clientY, 0, ev.clientY - b.bottom), q = y * 4 + x; if (q < d) { d = q; m = e; } } if (m) { m.focus(); const s = getSelection(); s.selectAllChildren(m); s.collapseToEnd(); } };
   const f = h('article.papier', { onclick: viser }, h('h1', {}, T.dates(nuit.id).long), h('p', {}, h('b', {}, 'Début : '), txt(nuit, 'hDebut')), h('p', {}, h('b', {}, 'Fin : '), txt(nuit, 'hFin')), h('p', {}, h('b', {}, 'ADG : '), txt(nuit, 'adg')),
@@ -244,13 +254,13 @@ function apercu() {
 // ---------- Réglages ----------
 async function pageReglages() {
   const ids = (await C.noms('nuit:')).map(k => k.slice(5)).sort().reverse();
-  const nom = champ('Nom du cadre', { value: reglages.cadre, autocapitalize: 'words' }), mdp = champ('Mot de passe des PDF', { value: reglages.mdp, type: 'text' }), mail = champ('Mail de travail', { value: reglages.mail || '', type: 'email', inputMode: 'email' }), dir = caseDirecte(reglages.dictee === 'directe');
-  const a = secret('Code actuel'), c1 = secret('Nouveau code'), c2 = secret('Répète le nouveau code'), cf = secret('Code d’ouverture'), lien = champLien(reglages.lien), faceOk = await C.facePossible(), face = await C.faceActive();
+  const nom = champ('Nom du cadre', { value: reglages.cadre, autocapitalize: 'words' }), mdp = champ('Mot de passe des PDF', { value: reglages.mdp, type: 'text' });
+  const a = secret('Code actuel'), c1 = secret('Nouveau code'), c2 = secret('Répète le nouveau code'), cf = secret('Code d’ouverture'), faceOk = await C.facePossible(), face = await C.faceActive();
   const bloc = (t, champs, bt, f, ...x) => { const e = formulaire('', '', champs, bt, f, ...x); e.className = 'bloc'; e.firstChild.remove(); return e; };
   const plier = (t, ...x) => h('details', {}, h('summary', {}, t), ...x);
-  montrer(h('header', {}, h('h1', {}, 'Réglages'), h('button.creux.petit', { onclick: async () => { await ouvrirNuit(T.idNuit()); ecran(); } }, 'Fermer')), h('main', {},
+  montrer(h('header', {}, h('h1', {}, 'Réglages'), h('button.creux.petit', { onclick: async () => { await ouvrirCourante(); ecran(); } }, 'Fermer')), h('main', {},
     plier('Anciennes nuits', ids.length ? h('section', {}, ids.map(id => h('button.carte', { onclick: async () => { await ouvrirNuit(id); apercu(); } }, h('strong', {}, T.dates(id).long)))) : h('p.vide', {}, 'Aucune pour l’instant.')),
-    plier('Nom, mail et PDF', bloc('', [nom, mail, lien, mdp, ...(D.possible ? [dir] : [])], 'Enregistrer', async () => { if (!nom.i.value.trim()) throw new Error('Indique le nom du cadre.'); verifMail(mail.i.value.trim()); verifPdf(mdp.i.value); verifLien(lien.i.value.trim()); Object.assign(reglages, { cadre: nom.i.value.trim(), mail: mail.i.value.trim(), lien: lien.i.value.trim(), mdp: mdp.i.value, dictee: dir.i.checked ? 'directe' : 'clavier' }); pdf = null; if (await garder('reglages', reglages)) avis('Enregistré.'); preparer(); })),
+    plier('Nom et mot de passe des PDF', bloc('', [nom, mdp], 'Enregistrer', async () => { if (!nom.i.value.trim()) throw new Error('Indique le nom du cadre.'); verifPdf(mdp.i.value); Object.assign(reglages, { cadre: nom.i.value.trim(), mdp: mdp.i.value }); pdf = null; if (await garder('reglages', reglages)) avis('Enregistré.'); preparer(); })),
     faceOk && plier('Face ID', face ? h('p.aide', {}, 'Activé. Le code marche toujours.') : bloc('', [cf], 'Activer Face ID', async () => { await C.activerFace(cf.i.value); reglages.face = true; await garder('reglages', reglages); avis('Face ID activé.'); pageReglages(); })),
     plier('Changer le code', bloc('', [a, c1, c2], 'Changer le code', async () => { verifCode(c1.i.value, c2.i.value); if (!await C.changerCode(a.i.value, c1.i.value)) throw new Error('Code actuel incorrect.'); clavierChiffres(/^\d+$/.test(c1.i.value) ? c1.i.value.length : 0); [a, c1, c2].forEach(x => x.i.value = ''); avis('Code changé.'); }))));
 }
@@ -265,7 +275,7 @@ document.addEventListener('visibilitychange', async () => {
   if (document.hidden) { app.classList.add('cache'); if (!C.estOuvert()) return; if (tN) { clearTimeout(tN); tN = 0; garder('nuit:' + nuit.id, nuit); } if (brouillon) sauverBrouillon(true); return; }
   if (C.estOuvert() && C.perimee() && !partage) { parle = false; await verrouiller(); }
   app.classList.remove('cache');
-  if (C.estOuvert() && !parle && nuit && app.querySelector('.gros') && nuit.id !== T.idNuit()) { await ouvrirNuit(T.idNuit()); ecran(); }
+  if (C.estOuvert() && !parle && !jour && nuit && app.querySelector('.gros') && nuit.id !== T.idNuit()) { await ouvrirNuit(T.idNuit()); ecran(); }
 });
 if (location.protocol === 'https:' || location.hostname === 'localhost') navigator.serviceWorker?.register('sw.js').then(r => { enreg = r; r.addEventListener('updatefound', () => r.installing?.addEventListener('statechange', mettreAJour)); mettreAJour(); }).catch(console.error);
 C.existe().then(async x => !x ? installation() : await C.reprendre() ? entrer() : codeOuverture()).catch(() => montrer(h('div.accueil', {}, h('h1', {}, 'Stockage indisponible'), h('p', {}, 'Ouvre l’appli depuis son icône, hors navigation privée.'))));
