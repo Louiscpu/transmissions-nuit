@@ -50,6 +50,10 @@ export function pages(nuit, cadre) {
   y = 738;
   txt('Cadre : ', G, y, 10, { c: GRIS }); txt(cadre || '-', G + 38, y, 10, { gras: 1 });
   if (nuit.adg) { txt('ADG : ', G + 260, y, 10, { c: GRIS }); txt(nuit.adg, G + 293, y, 10, { gras: 1 }); }
+  if (nuit.hDebut || nuit.hFin) {
+    y -= 16; if (nuit.hDebut) { txt('Début : ', G, y, 10, { c: GRIS }); txt(nuit.hDebut, G + 38, y, 10, { gras: 1 }); }
+    if (nuit.hFin) { txt('Fin : ', G + 260, y, 10, { c: GRIS }); txt(nuit.hFin, G + 293, y, 10, { gras: 1 }); }
+  }
   y -= 26;
 
   const titre = (s, h) => { place(64); txt(s, G, y, 12.5, { gras: 1, c: BLEU }); if (h) txt(h, G + W - largeur(h, 0, 9.5), y, 9.5, { c: GRIS }); y -= 8; rect(G, y, W, 1.2, BLEU); y -= 4; };

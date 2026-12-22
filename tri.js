@@ -130,7 +130,7 @@ const L = [
 export const RUBRIQUES = [...new Set(L.map(x => x[0])), 'Autre'];
 
 // « 17 patients aux urgences adultes et 2 enfants en pédiatrie » : le chiffre d'abord, le service ensuite.
-function bilanInverse(t) {
+function bilanInverse(t, min) {
   const out = {}; let bons = 0;
   for (const bout of t.split(/[.;\n]+|,\s*|\s+et\s+(?=(?:\d+|une?|deux|trois|quatre|cinq|six|sept|huit|neuf|dix)\s)/)) {
     if (!bout.trim()) continue; const n = norm(bout), vus = [];
@@ -139,11 +139,11 @@ function bilanInverse(t) {
     const v = vus[0], avant = bout.slice(0, v.i).replace(/^\s*(?:(?:et|j['’]ai|on a|il y a|nous avons)\s+)*/i, '').replace(/\s*(?:aux?|en|à la|à|dans les?|de la|du|des|de|d['’])\s*$/i, '');
     const c = nettoyer(avant + bout.slice(v.f)); if (c) { out[v.nom] = out[v.nom] ? out[v.nom] + ' ' + c : c; bons++; }
   }
-  return bons >= 2 ? out : null;
+  return bons >= min ? out : null;
 }
 
-export function rangerBilan(texte) {
-  const inverse = bilanInverse(texte.normalize('NFC')); if (inverse) return inverse;
+export function rangerBilan(texte, min = 2) {
+  const inverse = bilanInverse(texte.normalize('NFC'), min); if (inverse) return inverse;
   const t = texte.normalize('NFC'), n = norm(t), trouves = [];
   for (const [nom, re] of L) {
     for (const m of n.matchAll(new RegExp(re.source, 'g'))) {
@@ -220,13 +220,13 @@ function serviceDit(t) {
 }
 
 // Renvoie ce qu'il faut faire de la dictée, sans rien demander.
-export function trier(texte, maintenant, entrees) {
+export function trier(texte, maintenant, entrees, attendu) {
   const n = norm(texte), adg = /^\s*(?:l')?adg\b(?: de (?:garde|nuit))?(?: ce soir)?(?: c'est| est)?[\s,:]*/.exec(n);
   if (adg && texte.length < 70 && texte.length - adg[0].length > 1) return { type: 'adg', adg: texte.normalize('NFC').slice(adg[0].length).replace(/[.\s]+$/, '') };
-  if (estBilan(texte)) {
+  if (attendu || estBilan(texte)) {
     const m = INTRO_BILAN.exec(n), intro = m ? m[0] : '';
-    const quel = /\bfin\b/.test(intro) ? 'fin' : /\bdebut\b/.test(intro) ? 'debut' : rang(maintenant) < 780 ? 'debut' : 'fin'; // bascule à 1 h
-    const r = rangerBilan(texte.normalize('NFC').slice(intro.length));
+    const quel = /\bfin\b/.test(intro) ? 'fin' : /\bdebut\b/.test(intro) ? 'debut' : attendu ? attendu : rang(maintenant) < 780 ? 'debut' : 'fin'; // bascule à 1 h
+    const r = rangerBilan(texte.normalize('NFC').slice(intro.length), attendu ? 1 : 2);
     if (Object.keys(r).length) return { type: 'bilan', quel, r };
   }
   const cible = solutionPour(texte, entrees.filter(e => e.aGerer && !e.fait));
